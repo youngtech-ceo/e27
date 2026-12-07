@@ -342,7 +342,7 @@ async function callGeminiModel(
     body.tools = [{ google_search: {} }];
   }
 
-  const resp = await fetchWithTimeout(
+  let resp = await fetchWithTimeout(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -353,6 +353,21 @@ async function callGeminiModel(
     },
     6500
   );
+
+  // Quick single retry on transient 503 overload
+  if (resp.status === 503) {
+    resp = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      6500
+    );
+  }
 
   if (!resp.ok) {
     const errText = await resp.text();
@@ -697,7 +712,10 @@ export async function runAskFallback(
       ? snippets
       : snippets.filter((s) => {
           const text = `${s.title} ${s.snippet}`.toLowerCase();
-          return coreTopicWords.some((w) => text.includes(w));
+          return coreTopicWords.some((w) => {
+            const stem = w.length > 6 ? w.slice(0, 6) : w;
+            return text.includes(w) || text.includes(stem);
+          });
         });
 
   if (relevantSnippets.length > 0) {
