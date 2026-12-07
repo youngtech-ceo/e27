@@ -1,0 +1,97 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasRole(roles) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().data.active == true
+        && userDoc().data.role in roles;
+    }
+
+    function isSuperAdmin() {
+      return hasRole(['SUPER_ADMIN']);
+    }
+
+    function isAdmin() {
+      return hasRole(['SUPER_ADMIN', 'ADMIN']);
+    }
+
+    function isEditor() {
+      return hasRole(['SUPER_ADMIN', 'ADMIN', 'EDITOR']);
+    }
+
+    function validKnowledgePayload() {
+      return request.resource.data.title is string
+        && request.resource.data.title.size() >= 3
+        && request.resource.data.content is string
+        && request.resource.data.content.size() >= 5
+        && request.resource.data.status in ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'ARCHIVED']
+        && request.resource.data.language in ['en', 'ta'];
+    }
+
+    // Users collection (RBAC roles)
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // Campus knowledge base:
+    // Public visitor robot UI can ONLY read APPROVED records.
+    match /knowledgeItems/{itemId} {
+      allow read: if resource.data.status == 'APPROVED' || isEditor();
+
+      allow create: if validKnowledgePayload() && (
+        isAdmin() ||
+        (isEditor() && request.resource.data.status in ['DRAFT', 'PENDING'])
+      );
+
+      allow update: if validKnowledgePayload() && (
+        isAdmin() ||
+        (isEditor()
+          && resource.data.status in ['DRAFT', 'PENDING']
+          && request.resource.data.status in ['DRAFT', 'PENDING'])
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Verified FAQs
+    match /faqs/{faqId} {
+      allow read: if resource.data.verified == true || isEditor();
+      allow write: if isAdmin();
+    }
+
+    // Departments & Campus Locations
+    match /departments/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /campusLocations/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Audit Logs & System Settings
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isEditor();
+      allow update, delete: if false;
+    }
+
+    match /systemSettings/{settingId} {
+      allow read: if isAdmin();
+      allow write: if isSuperAdmin();
+    }
+  }
+}

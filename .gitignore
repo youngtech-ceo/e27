@@ -1,0 +1,23 @@
+# Dependencies & Build
+node_modules/
+dist/
+build/
+.vite/
+.vercel/
+
+# Secrets & Local Env Files (NEVER commit API keys)
+.env
+.env.local
+.env.*.local
+*.local
+*.key
+*.pem
+*serviceAccount*.json
+*firebase-adminsdk*.json
+
+# Firebase & Logs
+.firebase/
+*.log
+.DS_Store
+Thumbs.db
+~$*

@@ -1,0 +1,33 @@
+# Dependencies & Build Artifacts
+node_modules/
+dist/
+build/
+.vite/
+lib/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+*serviceAccount*.json
+*firebase-adminsdk*.json
+
+# Firebase
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# ESP32 / PlatformIO / Arduino
+.pio/
+.vscode/.browse.c_cpp.db*
+*.bin
+*.elf
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Thumbs.db

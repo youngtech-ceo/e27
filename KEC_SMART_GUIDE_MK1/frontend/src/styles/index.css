@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #040914;
+    color: #ffffff;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+}
+
+/* Subtle R&D telemetry grid */
+.bg-rd-grid {
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(0, 180, 255, 0.14), transparent 55%),
+    linear-gradient(to right, rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+  background-size: 100% 100%, 36px 36px, 36px 36px;
+}
+
+.rd-card {
+  @apply rounded-2xl border border-electric-500/20 bg-navy-900/80 backdrop-blur-md shadow-lg transition-all duration-200;
+}
+
+.rd-card:hover {
+  @apply border-electric-500/40;
+}
+
+.rd-input {
+  @apply w-full rounded-xl border border-navy-600 bg-navy-950/80 px-3.5 py-2.5 text-sm text-white placeholder-slate-400 outline-none transition focus:border-electric-500 focus:ring-2 focus:ring-electric-500/25;
+}
+
+.rd-btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-electric-500 px-4 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-electric-400 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.rd-btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-electric-500/30 bg-navy-800/80 px-4 py-2.5 text-sm font-medium text-white transition hover:border-electric-400 hover:bg-navy-700 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+@keyframes voiceWave {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-voice-bar {
+  animation: voiceWave 0.65s ease-in-out infinite;
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulseRing 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
