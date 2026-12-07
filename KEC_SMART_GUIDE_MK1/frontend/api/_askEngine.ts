@@ -511,7 +511,7 @@ export async function runAskFallback(
 
   // Step 2: Primary Gemini call (fast multi-turn with context; only enable google_search if explicitly forced)
   if (geminiKey) {
-    const primaryModel = env.GEMINI_MODEL || 'gemini-3-flash-preview';
+    const primaryModel = env.GEMINI_MODEL || 'gemini-flash-lite-latest';
     const forceGrounding = searchProvider === 'gemini_grounding';
 
     if (forceGrounding) {
@@ -544,7 +544,17 @@ export async function runAskFallback(
       }
     }
 
-    for (const modelCandidate of [primaryModel, 'gemma-4-26b-a4b-it']) {
+    const modelCandidates = Array.from(
+      new Set([
+        primaryModel,
+        'gemini-flash-lite-latest',
+        'gemini-3-flash-preview',
+        'gemini-flash-latest',
+        'gemma-4-26b-a4b-it',
+      ])
+    );
+
+    for (const modelCandidate of modelCandidates) {
       try {
         const res = await callGeminiModel(
           modelCandidate,
@@ -674,10 +684,26 @@ export async function runAskFallback(
     };
   }
 
-  if (snippets.length > 0) {
+  // Only use raw web-snippets fallback if a snippet actually matches the core topic keyword (never return generic overview for specific questions)
+  const coreTopicWords = extractCleanTopic(question)
+    .toLowerCase()
+    .replace(/\b(kongu|engineering|college|perundurai|erode)\b/g, '')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+
+  const relevantSnippets =
+    coreTopicWords.length === 0
+      ? snippets
+      : snippets.filter((s) => {
+          const text = `${s.title} ${s.snippet}`.toLowerCase();
+          return coreTopicWords.some((w) => text.includes(w));
+        });
+
+  if (relevantSnippets.length > 0) {
     const cleanAnswer = detailed
-      ? snippets.map((s) => s.snippet).join('\n\n')
-      : snippets[0].snippet;
+      ? relevantSnippets.map((s) => s.snippet).join('\n\n')
+      : relevantSnippets[0].snippet;
     return {
       statusCode: 200,
       payload: {
@@ -687,7 +713,7 @@ export async function runAskFallback(
         responseLanguage: language,
         sourceType: 'GOOGLE_SEARCH_ONLY',
         answer: cleanAnswer,
-        sources: snippets.map((s) => ({ title: s.title, url: s.url })),
+        sources: relevantSnippets.map((s) => ({ title: s.title, url: s.url })),
       },
     };
   }

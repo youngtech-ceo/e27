@@ -122,3 +122,4 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(approveButtons[0]).toBeDisabled();
   });
 });
+
