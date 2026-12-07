@@ -18,7 +18,7 @@ import { ConversationMessage, SupportedLanguage, UserRole } from '../utils/types
 export const OverviewView: React.FC<{
   onNavigate: (sec: 'quick-add' | 'database' | 'approvals' | 'ai-tester' | 'settings') => void;
 }> = ({ onNavigate }) => {
-  const { state, firebaseLive } = useAppState();
+  const { state, conversations, firebaseLive } = useAppState();
   const approvedCount = state.knowledgeItems.filter((i) => i.status === 'APPROVED').length;
   const pendingCount = state.knowledgeItems.filter((i) => i.status === 'PENDING').length;
 
@@ -125,6 +125,36 @@ export const OverviewView: React.FC<{
             Test AI &amp; Google Fallback
           </button>
         </div>
+      </div>
+
+      {/* Stored Visitor Conversations */}
+      <div className="rd-card space-y-3 p-5">
+        <h3 className="text-sm font-bold text-white">
+          Stored Visitor Conversations ({conversations.length})
+        </h3>
+        {conversations.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            No visitor questions logged yet in this browser. Ask questions on the AI Eye Face to
+            inspect details here.
+          </p>
+        ) : (
+          <div className="max-h-72 space-y-2 overflow-y-auto">
+            {conversations.map((c) => (
+              <div
+                key={c.id}
+                className="rounded-xl border border-navy-700 bg-navy-950/80 p-3 text-xs"
+              >
+                <div className="flex items-center justify-between text-electric-300">
+                  <span className="font-semibold">Q: {c.question}</span>
+                  <span className="font-mono text-[10px]">
+                    {c.language.toUpperCase()} • {c.sourceTier}
+                  </span>
+                </div>
+                <p className="mt-1 text-slate-300">{c.answer}</p>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "cd KEC_SMART_GUIDE_MK1/frontend && npm install && npm run build",
+  "outputDirectory": "KEC_SMART_GUIDE_MK1/frontend/dist",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/$1" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

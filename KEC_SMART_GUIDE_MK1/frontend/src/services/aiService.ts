@@ -40,6 +40,10 @@ const STOPWORDS = new Set([
   'please',
   'into',
   'their',
+  'explain',
+  'detail',
+  'details',
+  'more',
   // Generic college-name words should not trigger false positive KB matches on unrelated questions
   'kongu',
   'engineering',
@@ -48,8 +52,21 @@ const STOPWORDS = new Set([
 ]);
 
 export function detectQuestionLanguage(text: string): SupportedLanguage {
-  const tamilRange = /[\u0B80-\u0BFF]/;
-  return tamilRange.test(text) ? 'ta' : 'en';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+  if (/\b(in tamil|speak tamil|tamil la|tamil)\b/i.test(text)) return 'ta';
+  return 'en';
+}
+
+function isFollowUpTurn(question: string): boolean {
+  const lower = question.trim().toLowerCase();
+  if (lower.length <= 50) {
+    return /\b(this|that|it|them|more|detail|details|elaborate|explain again|clarify|example|tamil|why|how)\b/.test(
+      lower
+    );
+  }
+  return /^(explain|tell me more|elaborate|more about|what about|and |also |in detail)/i.test(
+    lower
+  );
 }
 
 function tokenize(text: string): string[] {
@@ -87,7 +104,10 @@ export function answerFromVerifiedKnowledge(
   preferredLanguage?: SupportedLanguage
 ): ConversationMessage {
   const trimmed = question.trim();
-  const detectedLang = preferredLanguage ?? detectQuestionLanguage(trimmed);
+  const detectedLang =
+    detectQuestionLanguage(trimmed) === 'ta'
+      ? 'ta'
+      : preferredLanguage ?? 'en';
   const queryTokens = tokenize(trimmed);
 
   if (queryTokens.length === 0) {
@@ -187,28 +207,39 @@ export function answerFromVerifiedKnowledge(
 }
 
 /**
- * Two-Tier Ask Flow:
- * 1. Search Firebase approved records (+ local FAQ).
- * 2. If not found in Firebase, call secure `/api/ask` backend (Google Search + Gemini AI).
+ * Two-Tier Ask Flow with Conversation History:
+ * 1. Search Firebase approved records (+ local FAQ) unless it's a conversational follow-up.
+ * 2. If not found in Firebase or follow-up, call `/api/ask` with recent turns.
  */
 export async function askSmartGuide(
   question: string,
   knowledgeItems: KnowledgeItem[],
   faqs: FaqItem[],
-  preferredLanguage?: SupportedLanguage
+  preferredLanguage?: SupportedLanguage,
+  history: ConversationMessage[] = []
 ): Promise<ConversationMessage> {
-  const localMatch = answerFromVerifiedKnowledge(
-    question,
-    knowledgeItems,
-    faqs,
-    preferredLanguage
-  );
+  const trimmed = question.trim();
+  const explicitLang = detectQuestionLanguage(trimmed);
+  const targetLang: SupportedLanguage =
+    explicitLang === 'ta' ? 'ta' : preferredLanguage ?? 'en';
 
-  if (localMatch.grounded) {
+  const followUp = history.length > 0 && isFollowUpTurn(trimmed);
+
+  const localMatch = followUp
+    ? null
+    : answerFromVerifiedKnowledge(trimmed, knowledgeItems, faqs, targetLang);
+
+  if (localMatch && localMatch.grounded) {
     return localMatch;
   }
 
-  const detectedLang = preferredLanguage ?? detectQuestionLanguage(question);
+  const recentTurns = history
+    .slice(0, 6)
+    .reverse()
+    .map((turn) => ({
+      question: turn.question,
+      answer: turn.answer,
+    }));
 
   try {
     const endpoint = import.meta.env.VITE_ASK_API_URL || '/api/ask';
@@ -216,49 +247,64 @@ export async function askSmartGuide(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        question: question.trim(),
-        language: detectedLang,
+        question: trimmed,
+        language: targetLang,
+        history: recentTurns,
       }),
     });
 
-    if (!resp.ok) {
-      return localMatch;
-    }
-
-    const data = (await resp.json()) as {
-      ok?: boolean;
-      configured?: boolean;
-      answer?: string;
-      sources?: Array<{ title: string; url?: string }>;
-    };
-
-    if (data.ok && data.answer) {
-      return {
-        id: `conv-${Date.now()}`,
-        question: question.trim(),
-        answer: data.answer,
-        language: detectedLang,
-        grounded: true,
-        fallbackUsed: true,
-        sourceTier: 'GOOGLE_AI',
-        sources: (data.sources ?? []).map((s, idx) => ({
-          id: `web-${idx}`,
-          title: s.title,
-          sourceUrl: s.url,
-        })),
-        timestamp: new Date().toISOString(),
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        configured?: boolean;
+        responseLanguage?: SupportedLanguage;
+        answer?: string;
+        sources?: Array<{ title: string; url?: string }>;
       };
-    }
 
-    if (data.configured === false && data.answer) {
-      return {
-        ...localMatch,
-        answer: `${localMatch.answer}\n\n[Google/AI Fallback Status: ${data.answer}]`,
-      };
+      if (data.ok && data.answer) {
+        return {
+          id: `conv-${Date.now()}`,
+          question: trimmed,
+          answer: data.answer,
+          language: data.responseLanguage ?? targetLang,
+          grounded: true,
+          fallbackUsed: true,
+          sourceTier: 'GOOGLE_AI',
+          sources: (data.sources ?? []).map((s, idx) => ({
+            id: `web-${idx}`,
+            title: s.title,
+            sourceUrl: s.url,
+          })),
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      if (data.configured === false && data.answer && localMatch) {
+        return {
+          ...localMatch,
+          answer: `${localMatch.answer}\n\n[Google/AI Fallback Status: ${data.answer}]`,
+        };
+      }
     }
   } catch {
-    // Local Vite dev without Vercel CLI or offline mode falls back gracefully
+    // Graceful fallback if offline
   }
 
-  return localMatch;
+  return (
+    localMatch ?? {
+      id: `conv-${Date.now()}`,
+      question: trimmed,
+      answer:
+        targetLang === 'ta'
+          ? UNVERIFIED_FALLBACK_ANSWER_TA
+          : UNVERIFIED_FALLBACK_ANSWER,
+      language: targetLang,
+      grounded: false,
+      fallbackUsed: true,
+      sourceTier: 'UNVERIFIED',
+      sources: [],
+      timestamp: new Date().toISOString(),
+    }
+  );
 }

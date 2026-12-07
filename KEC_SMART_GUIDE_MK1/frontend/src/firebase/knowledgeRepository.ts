@@ -19,7 +19,13 @@ import {
   where,
 } from 'firebase/firestore';
 import { KnowledgeDraftInput } from '../services/dataStore';
-import { KnowledgeItem, KnowledgeStatus, UserRecord, UserRole } from '../utils/types';
+import {
+  ConversationMessage,
+  KnowledgeItem,
+  KnowledgeStatus,
+  UserRecord,
+  UserRole,
+} from '../utils/types';
 import { getFirebaseAuth, getFirebaseDb } from './config';
 
 function toIsoString(val: unknown): string {
@@ -175,6 +181,26 @@ export async function deleteFirestoreKnowledge(id: string): Promise<void> {
   const db = getFirebaseDb();
   if (!db) throw new Error('Firebase Firestore is not configured.');
   await deleteDoc(doc(db, 'knowledgeItems', id));
+}
+
+export async function saveFirestoreConversation(
+  message: ConversationMessage
+): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) return;
+  try {
+    await addDoc(collection(db, 'conversations'), {
+      question: message.question,
+      answer: message.answer,
+      language: message.language,
+      grounded: message.grounded,
+      sourceTier: message.sourceTier ?? 'UNVERIFIED',
+      sources: message.sources,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if conversation logging is blocked by rules/offline
+  }
 }
 
 export async function signInFirebaseAdmin(email: string, password: string): Promise<User> {

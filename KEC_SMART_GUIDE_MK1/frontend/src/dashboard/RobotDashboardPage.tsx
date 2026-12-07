@@ -1,14 +1,18 @@
 import React, { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ChevronDown,
+  ChevronUp,
   Database,
   ExternalLink,
   Globe,
+  History,
   Mic,
   MicOff,
   Send,
   Settings2,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -25,13 +29,22 @@ import {
 import { RobotFace } from './RobotFace';
 
 export const RobotDashboardPage: React.FC = () => {
-  const { state, firebaseLive } = useAppState();
+  const {
+    state,
+    conversations,
+    firebaseLive,
+    recordConversation,
+    clearConversations,
+  } = useAppState();
 
   const [language, setLanguage] = useState<SupportedLanguage>(state.settings.defaultLanguage);
   const [askDrawerOpen, setAskDrawerOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [questionText, setQuestionText] = useState('');
   const [isThinking, setIsThinking] = useState(false);
-  const [lastExchange, setLastExchange] = useState<ConversationMessage | null>(null);
+  const [lastExchange, setLastExchange] = useState<ConversationMessage | null>(
+    () => conversations[0] ?? null
+  );
 
   const {
     speechRecognitionSupported,
@@ -51,6 +64,8 @@ export const RobotDashboardPage: React.FC = () => {
     async (rawQuestion: string) => {
       const trimmed = rawQuestion.trim();
       if (!trimmed) return;
+      // Barge-in: immediately stop any ongoing speech when a new question starts
+      stopSpeaking();
       setIsThinking(true);
       setQuestionText('');
 
@@ -58,16 +73,28 @@ export const RobotDashboardPage: React.FC = () => {
         trimmed,
         state.knowledgeItems,
         state.faqs,
-        language
+        language,
+        conversations
       );
       setLastExchange(reply);
+      recordConversation(reply);
       setIsThinking(false);
       speak(reply.answer, reply.language);
     },
-    [language, speak, state.faqs, state.knowledgeItems]
+    [
+      conversations,
+      language,
+      recordConversation,
+      speak,
+      state.faqs,
+      state.knowledgeItems,
+      stopSpeaking,
+    ]
   );
 
   const handleTapToAsk = () => {
+    // Immediate barge-in when user taps Ask
+    stopSpeaking();
     setAskDrawerOpen(true);
     if (isListening) {
       stopListening();
@@ -191,7 +218,10 @@ export const RobotDashboardPage: React.FC = () => {
             {!askDrawerOpen && (
               <button
                 type="button"
-                onClick={() => setAskDrawerOpen(true)}
+                onClick={() => {
+                  stopSpeaking();
+                  setAskDrawerOpen(true);
+                }}
                 className="rd-btn-secondary px-4 py-4 text-sm"
               >
                 Type Question
@@ -210,7 +240,7 @@ export const RobotDashboardPage: React.FC = () => {
             )}
           </div>
 
-          {/* Question Input Box (shown after tapping Ask / Type) */}
+          {/* Question Input Box */}
           {askDrawerOpen && (
             <form
               onSubmit={(e) => {
@@ -222,11 +252,15 @@ export const RobotDashboardPage: React.FC = () => {
               <input
                 type="text"
                 value={questionText}
-                onChange={(e) => setQuestionText(e.target.value)}
+                onFocus={() => stopSpeaking()}
+                onChange={(e) => {
+                  if (isSpeaking) stopSpeaking();
+                  setQuestionText(e.target.value);
+                }}
                 placeholder={
                   language === 'ta'
                     ? 'உங்கள் கேள்வியை இங்கே கேளுங்கள்...'
-                    : 'Ask about Kongu Engineering College (e.g., departments, library, placements)...'
+                    : 'Ask anything or follow up (e.g., "Explain this in detail" or "in Tamil")...'
                 }
                 className="rd-input flex-1"
               />
@@ -237,7 +271,7 @@ export const RobotDashboardPage: React.FC = () => {
                 aria-label="Send question"
               >
                 <Send className="h-4 w-4" />
-                Ask
+                {isThinking ? '...' : 'Ask'}
               </button>
             </form>
           )}
@@ -324,10 +358,63 @@ export const RobotDashboardPage: React.FC = () => {
               </div>
             </section>
           )}
+
+          {/* Stored Conversation History Toggle */}
+          {conversations.length > 0 && (
+            <div className="w-full space-y-2">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-electric-300 hover:text-electric-200"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  Conversation History ({conversations.length})
+                  {historyOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {historyOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearConversations();
+                      setLastExchange(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] text-rose-300 hover:text-rose-200"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear History
+                  </button>
+                )}
+              </div>
+
+              {historyOpen && (
+                <div className="rd-card max-h-64 space-y-2 overflow-y-auto p-3">
+                  {conversations.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-navy-700 bg-navy-950/80 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-electric-300">
+                        <span className="font-semibold">Q: {item.question}</span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {item.language.toUpperCase()} • {item.sourceTier}
+                        </span>
+                      </div>
+                      <p className="mt-1 whitespace-pre-line text-slate-200">{item.answer}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </main>
 
         <footer className="text-center text-[11px] text-slate-500">
-          Stage 1 (Model 1): AI Blinking Face • Firebase Knowledge Search • Google AI Fallback
+          Stage 1 (Model 1): AI Blinking Face • Follow-Up Memory • English &amp; Tamil Voice
         </footer>
       </div>
     </div>

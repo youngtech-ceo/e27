@@ -4,6 +4,11 @@ export interface SearchSnippet {
   snippet: string;
 }
 
+export interface ConversationTurn {
+  question: string;
+  answer: string;
+}
+
 export interface AskEngineEnv {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
@@ -23,6 +28,7 @@ export interface AskEngineResponse {
     ok: boolean;
     configured?: boolean;
     providerUsed?: string;
+    responseLanguage?: 'en' | 'ta';
     sourceType?: 'GOOGLE_AI_FALLBACK' | 'GOOGLE_SEARCH_ONLY' | 'UNCONFIGURED';
     answer?: string;
     sources?: Array<{ title: string; url?: string }>;
@@ -45,6 +51,77 @@ function getLiveDateTimeContext(): string {
   return `Current real-world date and time (India / IST): ${ist} (ISO UTC: ${now.toISOString()}).`;
 }
 
+function detectRequestedLanguage(
+  question: string,
+  requested?: string
+): 'en' | 'ta' {
+  if (/[\u0B80-\u0BFF]/.test(question)) return 'ta';
+  if (/\b(in tamil|speak tamil|tamil la|tamil)\b/i.test(question)) return 'ta';
+  if (/\b(in english|speak english)\b/i.test(question)) return 'en';
+  return requested === 'ta' ? 'ta' : 'en';
+}
+
+function isFollowUpQuestion(question: string): boolean {
+  const trimmed = question.trim().toLowerCase();
+  if (trimmed.length <= 45) {
+    return /\b(this|that|it|them|more|detail|details|elaborate|explain again|clarify|example|examples|tamil|why|how)\b/.test(
+      trimmed
+    );
+  }
+  return /^(explain|tell me more|elaborate|more about|what about|and |also |in detail)/i.test(
+    trimmed
+  );
+}
+
+function rewriteCollegeReferences(raw: string): string {
+  return raw
+    .replace(/\b(our college|my college|this college|the college|our campus|our institute)\b/gi, 'Kongu Engineering College')
+    .replace(/\bkec\b/gi, 'Kongu Engineering College');
+}
+
+function isCollegeSpecificQuestion(raw: string): boolean {
+  return /\b(kongu|kec|our college|my college|this college|our campus|principal|correspondent|hod|hostel|placement|admission|department|library|canteen|bus)\b/i.test(
+    raw
+  );
+}
+
+function extractCleanTopic(raw: string): string {
+  return rewriteCollegeReferences(raw)
+    .replace(
+      /\b(explain me about|explain about|tell me about|explain this in detail|explain in detail|explain this|who is the|who is|what is the|what is|define|elaborate on|in detail|in tamil|in english|please)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildSearchQuery(question: string, history: ConversationTurn[]): string {
+  const cleaned = extractCleanTopic(question);
+  if (history.length > 0 && (!cleaned || isFollowUpQuestion(question))) {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const candidate = extractCleanTopic(history[i].question);
+      if (candidate.length >= 3) {
+        return candidate.slice(0, 140);
+      }
+    }
+  }
+  const base = cleaned || rewriteCollegeReferences(question);
+  if (isCollegeSpecificQuestion(question) && !/kongu engineering college/i.test(base)) {
+    return `${base} Kongu Engineering College`.slice(0, 160);
+  }
+  return base.slice(0, 160);
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 1500): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function searchGoogleCse(
   query: string,
   apiKey: string,
@@ -56,7 +133,7 @@ async function searchGoogleCse(
   url.searchParams.set('q', query);
   url.searchParams.set('num', '4');
 
-  const resp = await fetch(url.toString());
+  const resp = await fetchWithTimeout(url.toString(), {}, 2500);
   if (!resp.ok) throw new Error(`Google CSE error: HTTP ${resp.status}`);
   const data = (await resp.json()) as {
     items?: Array<{ title?: string; link?: string; snippet?: string }>;
@@ -69,11 +146,15 @@ async function searchGoogleCse(
 }
 
 async function searchSerper(query: string, apiKey: string): Promise<SearchSnippet[]> {
-  const resp = await fetch('https://google.serper.dev/search', {
-    method: 'POST',
-    headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ q: query, num: 4 }),
-  });
+  const resp = await fetchWithTimeout(
+    'https://google.serper.dev/search',
+    {
+      method: 'POST',
+      headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: query, num: 4 }),
+    },
+    2500
+  );
   if (!resp.ok) throw new Error(`Serper API error: HTTP ${resp.status}`);
   const data = (await resp.json()) as {
     organic?: Array<{ title?: string; link?: string; snippet?: string }>;
@@ -86,16 +167,20 @@ async function searchSerper(query: string, apiKey: string): Promise<SearchSnippe
 }
 
 async function searchTavily(query: string, apiKey: string): Promise<SearchSnippet[]> {
-  const resp = await fetch('https://api.tavily.com/search', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      api_key: apiKey,
-      query,
-      max_results: 4,
-      search_depth: 'basic',
-    }),
-  });
+  const resp = await fetchWithTimeout(
+    'https://api.tavily.com/search',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        api_key: apiKey,
+        query,
+        max_results: 4,
+        search_depth: 'basic',
+      }),
+    },
+    2500
+  );
   if (!resp.ok) throw new Error(`Tavily API error: HTTP ${resp.status}`);
   const data = (await resp.json()) as {
     results?: Array<{ title?: string; url?: string; content?: string }>;
@@ -107,43 +192,58 @@ async function searchTavily(query: string, apiKey: string): Promise<SearchSnippe
   }));
 }
 
-async function searchWikipediaAndDuckDuckGo(query: string): Promise<SearchSnippet[]> {
+async function searchWikipediaAndDuckDuckGo(
+  query: string,
+  language: 'en' | 'ta'
+): Promise<SearchSnippet[]> {
+  const wikiHost = language === 'ta' ? 'ta.wikipedia.org' : 'en.wikipedia.org';
+  const wikiUrl = `https://${wikiHost}/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+    query
+  )}&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&exchars=950&format=json&origin=*`;
+  const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+    query
+  )}&format=json&no_html=1&skip_disambig=1`;
+
+  const [wikiRes, ddgRes] = await Promise.allSettled([
+    fetchWithTimeout(wikiUrl, {}, 1800),
+    fetchWithTimeout(ddgUrl, {}, 1500),
+  ]);
+
   const snippets: SearchSnippet[] = [];
-  try {
-    const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-      query
-    )}&srlimit=3&format=json&origin=*`;
-    const wikiResp = await fetch(wikiUrl);
-    if (wikiResp.ok) {
-      const data = (await wikiResp.json()) as {
+
+  if (wikiRes.status === 'fulfilled' && wikiRes.value.ok) {
+    try {
+      const data = (await wikiRes.value.json()) as {
         query?: {
-          search?: Array<{ title?: string; snippet?: string; pageid?: number }>;
+          pages?: Record<
+            string,
+            { pageid?: number; title?: string; extract?: string; index?: number }
+          >;
         };
       };
-      for (const item of data.query?.search ?? []) {
-        const cleanSnippet = (item.snippet ?? '').replace(/<[^>]+>/g, '').trim();
-        if (cleanSnippet) {
+      const pages = Object.values(data.query?.pages ?? {}).sort(
+        (a, b) => (a.index ?? 99) - (b.index ?? 99)
+      );
+      for (const page of pages) {
+        const cleanExtract = (page.extract ?? '').trim();
+        if (cleanExtract) {
           snippets.push({
-            title: `Wikipedia: ${item.title ?? 'Article'}`,
-            url: item.pageid
-              ? `https://en.wikipedia.org/?curid=${item.pageid}`
-              : 'https://en.wikipedia.org',
-            snippet: cleanSnippet,
+            title: page.title ?? 'Reference',
+            url: page.pageid
+              ? `https://${wikiHost}/?curid=${page.pageid}`
+              : `https://${wikiHost}`,
+            snippet: cleanExtract,
           });
         }
       }
+    } catch {
+      // Ignore parse error
     }
-  } catch {
-    // Non-fatal fallback
   }
 
-  try {
-    const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(
-      query
-    )}&format=json&no_html=1&skip_disambig=1`;
-    const ddgResp = await fetch(ddgUrl);
-    if (ddgResp.ok) {
-      const ddg = (await ddgResp.json()) as {
+  if (ddgRes.status === 'fulfilled' && ddgRes.value.ok) {
+    try {
+      const ddg = (await ddgRes.value.json()) as {
         Heading?: string;
         AbstractText?: string;
         AbstractURL?: string;
@@ -155,19 +255,37 @@ async function searchWikipediaAndDuckDuckGo(query: string): Promise<SearchSnippe
           snippet: ddg.AbstractText,
         });
       }
+    } catch {
+      // Ignore parse error
     }
-  } catch {
-    // Non-fatal fallback
   }
 
-  return snippets;
+  // Filter out off-topic Wikipedia hits (e.g., "Victoria Principal" when asking about Kongu Engineering College)
+  const requireKongu = isCollegeSpecificQuestion(query) && /kongu/i.test(query);
+  const filtered = snippets.filter((s) => {
+    const combined = `${s.title} ${s.snippet}`.toLowerCase();
+    if (requireKongu && !combined.includes('kongu')) {
+      return false;
+    }
+    return true;
+  });
+
+  return filtered;
 }
 
-function buildSystemPrompt(language: 'en' | 'ta', snippets: SearchSnippet[]): string {
+function buildSystemInstruction(
+  language: 'en' | 'ta',
+  detailed: boolean,
+  snippets: SearchSnippet[]
+): string {
+  const lengthHint = detailed
+    ? 'Provide a comprehensive, well-structured, deep explanation covering definition, how it works, key properties, and real-world applications in clear paragraphs without markdown asterisks or hashtags.'
+    : 'Provide a thorough, informative, ChatGPT/Gemini-style explanation (around 5-8 clear sentences covering key facts, context, and examples) in plain readable text without markdown asterisks or hashtags.';
+
   const langInstruction =
     language === 'ta'
-      ? 'Respond naturally and conversationally in Tamil (தமிழ்), suitable for spoken voice output.'
-      : 'Respond naturally and conversationally in plain spoken English (no markdown asterisks or bullet lists), in 2-3 clear sentences.';
+      ? `Respond strictly in natural, fluent Tamil (தமிழ்). ${lengthHint}`
+      : `Respond in clear, natural English. ${lengthHint}`;
 
   const contextBlock =
     snippets.length > 0
@@ -177,11 +295,11 @@ function buildSystemPrompt(language: 'en' | 'ta', snippets: SearchSnippet[]): st
       : '';
 
   return (
-    'You are KEC Smart Guide MK1, a warm, friendly AI assistant for Kongu Engineering College (Perundurai, Erode, Tamil Nadu). ' +
+    'You are KEC Smart Guide MK1, an accurate, friendly AI voice assistant at Kongu Engineering College (Perundurai, Erode, Tamil Nadu). ' +
+    'Whenever the visitor says "our college", "my college", "this college", or "KEC", they mean Kongu Engineering College, Perundurai. ' +
     `${getLiveDateTimeContext()} ` +
-    'Answer the visitor directly and naturally like a helpful voice assistant. ' +
-    'Use the live date/time above for any date, day, or time questions. ' +
-    'If answering general or campus questions using Live Web Context, summarize accurately without inventing unverified numbers or rules. ' +
+    'Follow the conversation history carefully: if the visitor asks a follow-up like "explain this in detail", elaborate directly on the topic from the previous turn. ' +
+    'Never invent unverified college phone numbers, fees, or rules; for general science/technology/world questions, answer accurately. ' +
     langInstruction +
     contextBlock
   );
@@ -189,18 +307,42 @@ function buildSystemPrompt(language: 'en' | 'ta', snippets: SearchSnippet[]): st
 
 async function callGeminiModel(
   model: string,
-  promptText: string,
+  systemInstruction: string,
+  history: ConversationTurn[],
+  question: string,
   apiKey: string,
+  detailed: boolean,
   enableGoogleSearch: boolean
 ): Promise<{ answer: string; sources: Array<{ title: string; url?: string }> }> {
-  const body: Record<string, unknown> = {
-    contents: [{ role: 'user', parts: [{ text: promptText }] }],
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+
+  for (const turn of history.slice(-6)) {
+    if (turn.question.trim() && turn.answer.trim()) {
+      contents.push({ role: 'user', parts: [{ text: turn.question.trim() }] });
+      contents.push({ role: 'model', parts: [{ text: turn.answer.trim() }] });
+    }
+  }
+  contents.push({ role: 'user', parts: [{ text: question }] });
+
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.35,
+    maxOutputTokens: detailed ? 1050 : 750,
   };
+  if (model.includes('gemini-3')) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  const body: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents,
+    generationConfig,
+  };
+
   if (enableGoogleSearch) {
     body.tools = [{ google_search: {} }];
   }
 
-  const resp = await fetch(
+  const resp = await fetchWithTimeout(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -208,7 +350,8 @@ async function callGeminiModel(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    }
+    },
+    6500
   );
 
   if (!resp.ok) {
@@ -247,26 +390,41 @@ async function callOpenAiCompatible(
   apiKey: string,
   model: string,
   systemPrompt: string,
+  history: ConversationTurn[],
   question: string,
+  detailed: boolean,
   extraHeaders?: Record<string, string>
 ): Promise<string> {
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...(extraHeaders ?? {}),
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: systemPrompt },
+  ];
+
+  for (const turn of history.slice(-6)) {
+    if (turn.question.trim() && turn.answer.trim()) {
+      messages.push({ role: 'user', content: turn.question.trim() });
+      messages.push({ role: 'assistant', content: turn.answer.trim() });
+    }
+  }
+  messages.push({ role: 'user', content: question });
+
+  const resp = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        ...(extraHeaders ?? {}),
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.35,
+        max_tokens: detailed ? 1000 : 700,
+      }),
     },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: question },
-      ],
-      temperature: 0.4,
-      max_tokens: 300,
-    }),
-  });
+    10000
+  );
 
   if (!resp.ok) {
     const errText = await resp.text();
@@ -284,21 +442,38 @@ async function callOpenAiCompatible(
 export async function runAskFallback(
   questionRaw: string,
   languageRaw: string | undefined,
-  env: AskEngineEnv
+  env: AskEngineEnv,
+  historyRaw: ConversationTurn[] = []
 ): Promise<AskEngineResponse> {
   const question = questionRaw.trim();
-  const language: 'en' | 'ta' = languageRaw === 'ta' ? 'ta' : 'en';
+  const language = detectRequestedLanguage(question, languageRaw);
+  const history = Array.isArray(historyRaw) ? historyRaw.slice(-6) : [];
+  const detailed = /\b(detail|details|elaborate|deep|step by step|full|more)\b/i.test(question);
 
   if (!question) {
     return { statusCode: 400, payload: { ok: false, error: 'Question is required.' } };
   }
 
-  // Direct fast answer for date/time if offline or to ensure zero failure
   const lower = question.toLowerCase();
   const isPureDateTimeQuery =
     /\b(date today|today'?s date|current date|what day is today|what time is it|current time)\b/.test(
       lower
     );
+
+  if (isPureDateTimeQuery && language === 'en') {
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        configured: true,
+        providerUsed: 'server-clock',
+        responseLanguage: 'en',
+        sourceType: 'GOOGLE_AI_FALLBACK',
+        answer: getLiveDateTimeContext(),
+        sources: [],
+      },
+    };
+  }
 
   const geminiKey = env.GEMINI_API_KEY?.trim();
   const openaiKey = env.OPENAI_API_KEY?.trim();
@@ -310,43 +485,58 @@ export async function runAskFallback(
   const tavilyKey = env.TAVILY_API_KEY?.trim() || (searchProvider === 'tavily' ? searchKey : '');
   const cseId = env.GOOGLE_CSE_ID?.trim() || '';
 
-  // Step 1: Collect live web snippets from configured search APIs
+  const searchQuery = buildSearchQuery(question, history);
+
+  // Step 1: Fetch web context quickly in parallel (max 1.5-2.5s)
   let snippets: SearchSnippet[] = [];
   try {
     if (serperKey) {
-      snippets = await searchSerper(question, serperKey);
+      snippets = await searchSerper(searchQuery, serperKey);
     } else if (tavilyKey) {
-      snippets = await searchTavily(question, tavilyKey);
+      snippets = await searchTavily(searchQuery, tavilyKey);
     } else if (searchProvider === 'google_cse' && searchKey && cseId) {
-      snippets = await searchGoogleCse(question, searchKey, cseId);
+      snippets = await searchGoogleCse(searchQuery, searchKey, cseId);
+    } else if (!isPureDateTimeQuery) {
+      snippets = await searchWikipediaAndDuckDuckGo(searchQuery, language);
+      if (snippets.length === 0 && language === 'ta') {
+        snippets = await searchWikipediaAndDuckDuckGo(searchQuery, 'en');
+      }
     }
   } catch {
     snippets = [];
   }
 
+  const systemInstruction = buildSystemInstruction(language, detailed, snippets);
   const errors: string[] = [];
 
-  // Step 2: Try Gemini (first with google_search grounding if configured, then without grounding + live Wikipedia/DDG snippets)
+  // Step 2: Primary Gemini call (fast multi-turn with context; only enable google_search if explicitly forced)
   if (geminiKey) {
     const primaryModel = env.GEMINI_MODEL || 'gemini-3-flash-preview';
-    const tryGrounding =
-      snippets.length === 0 &&
-      !isPureDateTimeQuery &&
-      (searchProvider === 'gemini_grounding' || searchProvider === 'auto');
+    const forceGrounding = searchProvider === 'gemini_grounding';
 
-    if (tryGrounding) {
+    if (forceGrounding) {
       try {
-        const prompt = `${buildSystemPrompt(language, [])}\n\nVisitor Question: ${question}`;
-        const grounded = await callGeminiModel(primaryModel, prompt, geminiKey, true);
+        const grounded = await callGeminiModel(
+          primaryModel,
+          systemInstruction,
+          history,
+          question,
+          geminiKey,
+          detailed,
+          true
+        );
         return {
           statusCode: 200,
           payload: {
             ok: true,
             configured: true,
             providerUsed: `${primaryModel}+google_search`,
+            responseLanguage: language,
             sourceType: 'GOOGLE_AI_FALLBACK',
             answer: grounded.answer,
-            sources: grounded.sources,
+            sources: grounded.sources.length > 0
+              ? grounded.sources
+              : snippets.map((s) => ({ title: s.title, url: s.url })),
           },
         };
       } catch (err) {
@@ -354,21 +544,24 @@ export async function runAskFallback(
       }
     }
 
-    // Populate Wikipedia/DDG snippets if paid search didn't run and query isn't pure date/time
-    if (snippets.length === 0 && !isPureDateTimeQuery) {
-      snippets = await searchWikipediaAndDuckDuckGo(question);
-    }
-
     for (const modelCandidate of [primaryModel, 'gemma-4-26b-a4b-it']) {
       try {
-        const prompt = `${buildSystemPrompt(language, snippets)}\n\nVisitor Question: ${question}`;
-        const res = await callGeminiModel(modelCandidate, prompt, geminiKey, false);
+        const res = await callGeminiModel(
+          modelCandidate,
+          systemInstruction,
+          history,
+          question,
+          geminiKey,
+          detailed,
+          false
+        );
         return {
           statusCode: 200,
           payload: {
             ok: true,
             configured: true,
             providerUsed: modelCandidate,
+            responseLanguage: language,
             sourceType: 'GOOGLE_AI_FALLBACK',
             answer: res.answer,
             sources: snippets.map((s) => ({ title: s.title, url: s.url })),
@@ -381,19 +574,16 @@ export async function runAskFallback(
   }
 
   // Step 3: Secondary AI platform fallbacks (Groq, OpenAI, OpenRouter)
-  if (snippets.length === 0 && !isPureDateTimeQuery) {
-    snippets = await searchWikipediaAndDuckDuckGo(question);
-  }
-  const sysPrompt = buildSystemPrompt(language, snippets);
-
   if (groqKey) {
     try {
       const answer = await callOpenAiCompatible(
         'https://api.groq.com/openai/v1/chat/completions',
         groqKey,
         'llama-3.3-70b-versatile',
-        sysPrompt,
-        question
+        systemInstruction,
+        history,
+        question,
+        detailed
       );
       return {
         statusCode: 200,
@@ -401,6 +591,7 @@ export async function runAskFallback(
           ok: true,
           configured: true,
           providerUsed: 'groq/llama-3.3-70b',
+          responseLanguage: language,
           sourceType: 'GOOGLE_AI_FALLBACK',
           answer,
           sources: snippets.map((s) => ({ title: s.title, url: s.url })),
@@ -417,8 +608,10 @@ export async function runAskFallback(
         'https://api.openai.com/v1/chat/completions',
         openaiKey,
         'gpt-4o-mini',
-        sysPrompt,
-        question
+        systemInstruction,
+        history,
+        question,
+        detailed
       );
       return {
         statusCode: 200,
@@ -426,6 +619,7 @@ export async function runAskFallback(
           ok: true,
           configured: true,
           providerUsed: 'openai/gpt-4o-mini',
+          responseLanguage: language,
           sourceType: 'GOOGLE_AI_FALLBACK',
           answer,
           sources: snippets.map((s) => ({ title: s.title, url: s.url })),
@@ -442,8 +636,10 @@ export async function runAskFallback(
         'https://openrouter.ai/api/v1/chat/completions',
         openrouterKey,
         'google/gemini-2.0-flash-001',
-        sysPrompt,
+        systemInstruction,
+        history,
         question,
+        detailed,
         { 'HTTP-Referer': 'https://kec-smart-guide-mk1.vercel.app' }
       );
       return {
@@ -452,6 +648,7 @@ export async function runAskFallback(
           ok: true,
           configured: true,
           providerUsed: 'openrouter',
+          responseLanguage: language,
           sourceType: 'GOOGLE_AI_FALLBACK',
           answer,
           sources: snippets.map((s) => ({ title: s.title, url: s.url })),
@@ -462,7 +659,6 @@ export async function runAskFallback(
     }
   }
 
-  // Step 4: Live Date/Time or Raw Web Snippet fallback if all LLMs failed/unconfigured
   if (isPureDateTimeQuery) {
     return {
       statusCode: 200,
@@ -470,6 +666,7 @@ export async function runAskFallback(
         ok: true,
         configured: true,
         providerUsed: 'server-clock',
+        responseLanguage: language,
         sourceType: 'GOOGLE_AI_FALLBACK',
         answer: getLiveDateTimeContext(),
         sources: [],
@@ -478,14 +675,18 @@ export async function runAskFallback(
   }
 
   if (snippets.length > 0) {
+    const cleanAnswer = detailed
+      ? snippets.map((s) => s.snippet).join('\n\n')
+      : snippets[0].snippet;
     return {
       statusCode: 200,
       payload: {
         ok: true,
         configured: true,
         providerUsed: 'web-snippets',
+        responseLanguage: language,
         sourceType: 'GOOGLE_SEARCH_ONLY',
-        answer: snippets.map((s) => `${s.title}: ${s.snippet}`).join('\n\n'),
+        answer: cleanAnswer,
         sources: snippets.map((s) => ({ title: s.title, url: s.url })),
       },
     };
@@ -496,11 +697,13 @@ export async function runAskFallback(
     payload: {
       ok: false,
       configured: Boolean(geminiKey || openaiKey || groqKey || openrouterKey),
+      responseLanguage: language,
       sourceType: 'UNCONFIGURED',
-      answer:
-        errors.length > 0
-          ? `AI providers encountered an error (${errors[0]}).`
-          : 'No AI or Search API keys are configured on the server yet.',
+      answer: isCollegeSpecificQuestion(question)
+        ? 'I could not verify that Kongu Engineering College detail right now because the live Google Search API (SERPER_API_KEY / TAVILY_API_KEY) is not configured and the AI quota is currently busy. Please add this record in the Admin Panel (/admin) or configure a Search/AI key in Vercel.'
+        : errors.length > 0
+        ? `AI service is temporarily busy (${errors[0]}). Please try again in a few seconds.`
+        : 'No AI or Search API keys are configured on the server yet.',
       sources: [],
     },
   };

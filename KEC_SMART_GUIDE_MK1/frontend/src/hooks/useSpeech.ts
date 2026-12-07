@@ -23,18 +23,13 @@ function pickNaturalBrowserVoice(
   const candidates = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
   const pool = candidates.length > 0 ? candidates : voices;
 
-  const preferredPatterns = [
-    /natural/i,
-    /online/i,
-    /neural/i,
-    /aria/i,
-    /jenny/i,
-    /google/i,
-    /samantha/i,
-  ];
+  const preferredPatterns =
+    lang === 'ta'
+      ? [/valluvar/i, /pallavi/i, /google/i, /natural/i, /online/i, /ta-in/i]
+      : [/natural/i, /online/i, /neural/i, /aria/i, /jenny/i, /google/i, /samantha/i];
 
   for (const pattern of preferredPatterns) {
-    const match = pool.find((v) => pattern.test(v.name));
+    const match = pool.find((v) => pattern.test(v.name) || pattern.test(v.lang));
     if (match) return match;
   }
   return pool[0];
@@ -48,6 +43,7 @@ export function useSpeech(language: SupportedLanguage) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const speakRequestIdRef = useRef(0);
+  const ttsCooldownUntilRef = useRef<number>(0);
 
   const speechRecognitionSupported =
     typeof window !== 'undefined' &&
@@ -59,6 +55,17 @@ export function useSpeech(language: SupportedLanguage) {
 
   const speechSynthesisSupported =
     typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  // Warm up browser voice list early so first fallback speech picks natural voice
+  useEffect(() => {
+    if (!speechSynthesisSupported) return;
+    window.speechSynthesis.getVoices();
+    const onVoices = () => window.speechSynthesis.getVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', onVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', onVoices);
+    };
+  }, [speechSynthesisSupported]);
 
   const cleanupAudio = useCallback(() => {
     if (audioRef.current) {
@@ -100,7 +107,7 @@ export function useSpeech(language: SupportedLanguage) {
       const voices = window.speechSynthesis.getVoices();
       const chosen = pickNaturalBrowserVoice(voices, targetLang);
       if (chosen) utterance.voice = chosen;
-      utterance.rate = 1.0;
+      utterance.rate = targetLang === 'ta' ? 0.96 : 1.02;
       utterance.pitch = 1.0;
       utterance.onstart = () => setIsSpeaking(true);
       utterance.onend = () => setIsSpeaking(false);
@@ -123,13 +130,23 @@ export function useSpeech(language: SupportedLanguage) {
         window.speechSynthesis.cancel();
       }
 
+      // Skip neural TTS briefly if it just returned 503/429 so answers speak immediately
+      if (Date.now() < ttsCooldownUntilRef.current) {
+        speakBrowserFallback(cleanText, targetLang);
+        return;
+      }
+
       void (async () => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 3200);
         try {
           const resp = await fetch('/api/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text: cleanText, language: targetLang }),
+            signal: controller.signal,
           });
+          window.clearTimeout(timer);
 
           if (reqId !== speakRequestIdRef.current) return;
 
@@ -154,8 +171,12 @@ export function useSpeech(language: SupportedLanguage) {
             await audio.play();
             return;
           }
+
+          if (resp.status === 429 || resp.status === 503) {
+            ttsCooldownUntilRef.current = Date.now() + 60_000;
+          }
         } catch {
-          // Fall back cleanly to selected natural browser voice
+          window.clearTimeout(timer);
         }
 
         if (reqId === speakRequestIdRef.current) {
@@ -168,7 +189,10 @@ export function useSpeech(language: SupportedLanguage) {
 
   const startListening = useCallback(
     (onTranscript: (transcript: string) => void) => {
+      // Barge-in: immediately stop robot speaking whenever user starts speaking!
+      stopSpeaking();
       setSpeechError(null);
+
       if (!speechRecognitionSupported) {
         setSpeechError(
           'Browser SpeechRecognition is unavailable here. Use the text question input below.'
@@ -216,7 +240,7 @@ export function useSpeech(language: SupportedLanguage) {
         setSpeechError(err instanceof Error ? err.message : 'Unable to start speech recognition.');
       }
     },
-    [language, speechRecognitionSupported]
+    [language, speechRecognitionSupported, stopSpeaking]
   );
 
   const stopListening = useCallback(() => {

@@ -1,4 +1,4 @@
-import { runAskFallback } from './_askEngine';
+import { ConversationTurn, runAskFallback } from './_askEngine';
 
 interface ReqLike {
   method?: string;
@@ -22,8 +22,14 @@ export default async function handler(req: ReqLike, res: ResLike): Promise<void>
   const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body) as {
     question?: string;
     language?: string;
+    history?: ConversationTurn[];
   };
 
-  const result = await runAskFallback(body?.question ?? '', body?.language, process.env);
+  const result = await runAskFallback(
+    body?.question ?? '',
+    body?.language,
+    process.env,
+    body?.history ?? []
+  );
   res.status(result.statusCode).json(result.payload);
 }

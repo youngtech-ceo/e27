@@ -48,7 +48,7 @@ export async function runNeuralTts(
   languageRaw: string | undefined,
   env: TtsEngineEnv
 ): Promise<TtsEngineResult> {
-  const cleanText = textRaw.replace(/[*_`#]/g, '').trim().slice(0, 700);
+  const cleanText = textRaw.replace(/[*_`#]/g, '').trim().slice(0, 1400);
   if (!cleanText) {
     return { statusCode: 400, contentType: 'application/json', error: 'Text is required.' };
   }

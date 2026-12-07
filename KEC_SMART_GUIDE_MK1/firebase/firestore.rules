@@ -83,6 +83,14 @@ service cloud.firestore {
     }
 
     // Audit Logs & System Settings
+    match /conversations/{convId} {
+      allow read: if isAdmin();
+      allow create: if request.resource.data.question is string
+        && request.resource.data.answer is string
+        && request.resource.data.language in ['en', 'ta'];
+      allow update, delete: if isAdmin();
+    }
+
     match /auditLogs/{logId} {
       allow read: if isAdmin();
       allow create: if isEditor();

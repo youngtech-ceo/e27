@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { isFirebaseConfigured } from '../firebase/config';
 import {
   deleteFirestoreKnowledge,
+  saveFirestoreConversation,
   saveFirestoreKnowledge,
   signInFirebaseAdmin,
   signOutFirebaseAdmin,
@@ -20,17 +21,35 @@ import {
 } from '../services/dataStore';
 import {
   AuditLog,
+  ConversationMessage,
   KnowledgeItem,
   KnowledgeStatus,
   SystemSettings,
   UserRole,
 } from '../utils/types';
 
+const CONVERSATIONS_STORAGE_KEY = 'kec_smart_guide_conversations_v1';
+
+function loadStoredConversations(): ConversationMessage[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CONVERSATIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ConversationMessage[]).slice(0, 30) : [];
+  } catch {
+    return [];
+  }
+}
+
 interface AppContextValue {
   state: Phase1State;
+  conversations: ConversationMessage[];
   firebaseLive: boolean;
   firebaseAuthenticated: boolean;
   firebaseError: string | null;
+  recordConversation: (message: ConversationMessage) => void;
+  clearConversations: () => void;
   switchMockUserRole: (role: UserRole) => void;
   updateUserRole: (uid: string, role: UserRole) => void;
   signInAdmin: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -51,11 +70,13 @@ const AppStateContext = createContext<AppContextValue | null>(null);
 
 export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<Phase1State>(() => createInitialPhase1State());
+  const [conversations, setConversations] = useState<ConversationMessage[]>(() =>
+    loadStoredConversations()
+  );
   const firebaseLive = isFirebaseConfigured();
   const [firebaseAuthenticated, setFirebaseAuthenticated] = useState(false);
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
 
-  // Subscribe to Firebase Auth & Firestore when configured
   useEffect(() => {
     if (!firebaseLive) return;
 
@@ -97,6 +118,33 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       unsubAuth();
     };
   }, [firebaseLive]);
+
+  const recordConversation = useCallback(
+    (message: ConversationMessage) => {
+      setConversations((prev) => {
+        const next = [message, ...prev].slice(0, 30);
+        try {
+          window.localStorage.setItem(CONVERSATIONS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore quota errors
+        }
+        return next;
+      });
+      if (firebaseLive) {
+        void saveFirestoreConversation(message);
+      }
+    },
+    [firebaseLive]
+  );
+
+  const clearConversations = useCallback(() => {
+    setConversations([]);
+    try {
+      window.localStorage.removeItem(CONVERSATIONS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const appendAudit = useCallback(
     (action: string, targetType: string, targetId: string, details: string): AuditLog => ({
@@ -364,9 +412,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <AppStateContext.Provider
       value={{
         state,
+        conversations,
         firebaseLive,
         firebaseAuthenticated,
         firebaseError,
+        recordConversation,
+        clearConversations,
         switchMockUserRole,
         updateUserRole,
         signInAdmin,

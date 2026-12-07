@@ -4,9 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { AdminDashboardPage } from '../admin/AdminDashboardPage';
 import { RobotDashboardPage } from '../dashboard/RobotDashboardPage';
 import { AppStateProvider } from '../hooks/useAppState';
-import { answerFromVerifiedKnowledge, askSmartGuide } from '../services/aiService';
+import {
+  answerFromVerifiedKnowledge,
+  askSmartGuide,
+  detectQuestionLanguage,
+} from '../services/aiService';
 import { MOCK_FAQS, MOCK_KNOWLEDGE_ITEMS } from '../services/mockData';
 import { ADMIN_NAV_ITEMS, ROBOT_GREETING_EN, UNVERIFIED_FALLBACK_ANSWER } from '../utils/constants';
+import { ConversationMessage } from '../utils/types';
 
 describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
   it('renders the blinking AI eye face with Tap to Ask and NO old movement commands', () => {
@@ -27,7 +32,7 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(screen.queryByRole('button', { name: /EMERGENCY STOP/i })).not.toBeInTheDocument();
   });
 
-  it('searches Firebase/approved KB first and falls back to /api/ask Google AI when missing', async () => {
+  it('searches Firebase/approved KB first and sends conversation history for follow-ups', async () => {
     const approvedReply = answerFromVerifiedKnowledge(
       'What are the capabilities of KEC Smart Guide MK1?',
       MOCK_KNOWLEDGE_ITEMS,
@@ -46,28 +51,50 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(unknownReply.grounded).toBe(false);
     expect(unknownReply.answer).toBe(UNVERIFIED_FALLBACK_ANSWER);
 
-    // Mock /api/ask response for Google AI fallback test
+    const history: ConversationMessage[] = [
+      {
+        id: 'turn-1',
+        question: 'explain me about superconductance',
+        answer: 'Superconductivity is a state of zero electrical resistance below critical temperature.',
+        language: 'en',
+        grounded: true,
+        fallbackUsed: true,
+        sourceTier: 'GOOGLE_AI',
+        sources: [],
+        timestamp: new Date().toISOString(),
+      },
+    ];
+
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           ok: true,
           configured: true,
+          responseLanguage: 'ta',
           sourceType: 'GOOGLE_AI_FALLBACK',
-          answer: 'Kongu Engineering College is located in Perundurai, Erode.',
-          sources: [{ title: 'KEC Official', url: 'https://www.kongu.ac.in' }],
+          answer: 'மீக்கடத்துத்திறன் என்பது குறைந்த வெப்பநிலையில் மின் எதிர்ப்பு சுழியாக மாறும் நிலை.',
+          sources: [],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
     );
 
-    const googleReply = await askSmartGuide(
-      'Who is the current principal of Kongu Engineering College?',
+    expect(detectQuestionLanguage('explain this in detail in tamil')).toBe('ta');
+
+    const followUpReply = await askSmartGuide(
+      'explain this in detail in tamil',
       MOCK_KNOWLEDGE_ITEMS,
       MOCK_FAQS,
-      'en'
+      'en',
+      history
     );
-    expect(googleReply.sourceTier).toBe('GOOGLE_AI');
-    expect(googleReply.answer).toContain('Kongu Engineering College');
+
+    const requestBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
+    expect(requestBody.language).toBe('ta');
+    expect(requestBody.history).toHaveLength(1);
+    expect(requestBody.history[0].question).toBe('explain me about superconductance');
+    expect(followUpReply.language).toBe('ta');
+    expect(followUpReply.sourceTier).toBe('GOOGLE_AI');
     fetchSpy.mockRestore();
   });
 
