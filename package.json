@@ -1,0 +1,12 @@
+{
+  "name": "kec-smart-guide-mk1",
+  "private": true,
+  "version": "1.0.0",
+  "description": "KEC Smart Guide MK1 — AI Campus Guide Robot (Kongu Engineering College)",
+  "scripts": {
+    "dev": "npm --prefix KEC_SMART_GUIDE_MK1/frontend run dev",
+    "build": "npm --prefix KEC_SMART_GUIDE_MK1/frontend run build",
+    "test": "npm --prefix KEC_SMART_GUIDE_MK1/frontend run test",
+    "typecheck": "npm --prefix KEC_SMART_GUIDE_MK1/frontend run typecheck"
+  }
+}
