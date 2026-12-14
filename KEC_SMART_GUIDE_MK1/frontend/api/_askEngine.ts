@@ -301,14 +301,14 @@ function buildSystemInstruction(
   includeKecFacts: boolean,
   firebaseContext: FirebaseContextItem[] = []
 ): string {
-  const lengthHint = detailed
-    ? 'Provide a comprehensive, well-structured, deep explanation covering definition, how it works, key properties, and real-world details in clear paragraphs without markdown asterisks or hashtags.'
-    : 'Answer ONLY what was specifically asked—directly, accurately, and concisely in 1-3 clear sentences without adding unrequested facts (e.g., if asked only for the Principal, give only the Principal, not the Correspondent or HoDs). Use plain readable text without markdown asterisks or hashtags.';
+  const styleHint = detailed
+    ? 'Provide a full, deep, well-structured Gemini-style explanation with clear headings, bullet points, key concepts, and practical examples.'
+    : 'Respond just like Gemini AI personal chat: give a complete, clear, helpful, well-structured answer (with concise headings or bullet points when useful) directly addressing everything the visitor asked without omitting helpful context.';
 
   const langInstruction =
     language === 'ta'
-      ? `Respond strictly in natural, fluent Tamil (தமிழ்). ${lengthHint}`
-      : `Respond in clear, natural English. ${lengthHint}`;
+      ? `Respond strictly in natural, fluent Tamil (தமிழ்). ${styleHint}`
+      : `Respond in clear, natural English. ${styleHint}`;
 
   const kecBlock = includeKecFacts ? `\n\n${KEC_VERIFIED_FACT_SHEET}` : '';
 
@@ -359,8 +359,8 @@ async function callGeminiModel(
   contents.push({ role: 'user', parts: [{ text: question }] });
 
   const generationConfig: Record<string, unknown> = {
-    temperature: 0.35,
-    maxOutputTokens: detailed ? 1050 : 750,
+    temperature: 0.5,
+    maxOutputTokens: detailed ? 2400 : 1800,
   };
   if (model.includes('gemini-3')) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -468,8 +468,8 @@ async function callOpenAiCompatible(
       body: JSON.stringify({
         model,
         messages,
-        temperature: 0.35,
-        max_tokens: detailed ? 1000 : 700,
+        temperature: 0.5,
+        max_tokens: detailed ? 2200 : 1600,
       }),
     },
     10000

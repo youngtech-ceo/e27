@@ -119,7 +119,10 @@ export function useSpeech(language: SupportedLanguage) {
 
   const speak = useCallback(
     (text: string, langOverride?: SupportedLanguage) => {
-      const cleanText = text.replace(/[*_`#]/g, '').trim();
+      const cleanText = text
+        .replace(/[*_`#]/g, '')
+        .replace(/^\s*[-•]\s+/gm, '')
+        .trim();
       if (!cleanText) return;
 
       const targetLang = langOverride ?? language;

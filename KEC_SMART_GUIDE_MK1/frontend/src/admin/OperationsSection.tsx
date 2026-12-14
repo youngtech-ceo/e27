@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { FormattedAnswer } from '../components/FormattedAnswer';
 import { RoleBadge } from '../components/StatusBadge';
 import { useAppState } from '../hooks/useAppState';
 import { askSmartGuide } from '../services/aiService';
@@ -225,7 +226,7 @@ export const AiGoogleTesterView: React.FC = () => {
                 {item.sourceTier} • {item.language.toUpperCase()}
               </span>
             </div>
-            <p className="whitespace-pre-line text-sm text-white">{item.answer}</p>
+            <FormattedAnswer text={item.answer} className="text-sm" />
             {item.sources.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {item.sources.map((s) => (

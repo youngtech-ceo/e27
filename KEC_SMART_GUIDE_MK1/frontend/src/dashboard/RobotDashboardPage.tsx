@@ -16,6 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { FormattedAnswer } from '../components/FormattedAnswer';
 import { MockDataBanner } from '../components/MockDataBanner';
 import { useAppState } from '../hooks/useAppState';
 import { useSpeech } from '../hooks/useSpeech';
@@ -316,9 +317,7 @@ export const RobotDashboardPage: React.FC = () => {
                 )}
               </div>
 
-              <p className="whitespace-pre-line text-sm leading-relaxed text-white sm:text-base">
-                {lastExchange.answer}
-              </p>
+              <FormattedAnswer text={lastExchange.answer} />
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-navy-700 pt-2.5">
                 <div className="flex flex-wrap gap-1.5">
