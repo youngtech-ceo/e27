@@ -31,9 +31,9 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(screen.queryByRole('button', { name: /EMERGENCY STOP/i })).not.toBeInTheDocument();
   });
 
-  it('answers KEC questions accurately from verified kongu.ac.in data (Principal, Library, ECE HoD)', () => {
+  it('answers KEC questions concisely without extra unrelated facts (Principal typo, Library, ECE HoD)', () => {
     const principalReply = answerFromVerifiedKnowledge(
-      'who is the principal of our college',
+      'princple of our collage',
       MOCK_KNOWLEDGE_ITEMS,
       MOCK_FAQS,
       'en'
@@ -41,6 +41,8 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(principalReply.grounded).toBe(true);
     expect(principalReply.sourceTier).toBe('FIREBASE_VERIFIED');
     expect(principalReply.answer).toContain('Dr. R. Parameshwaran');
+    expect(principalReply.answer).not.toContain('Correspondent');
+    expect(principalReply.answer).not.toContain('Meeradevi');
 
     const libraryReply = answerFromVerifiedKnowledge(
       'What are the library timings?',
@@ -59,6 +61,7 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     );
     expect(eceReply.grounded).toBe(true);
     expect(eceReply.answer).toContain('Dr. T. Meeradevi');
+    expect(eceReply.answer).not.toContain('Malliga');
   });
 
   it('falls back to /api/ask with conversation history for non-KB questions and follow-ups', async () => {

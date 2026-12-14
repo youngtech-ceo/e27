@@ -46,12 +46,27 @@ const STOPWORDS = new Set([
   'detail',
   'details',
   'more',
-  // Generic college-name words should not trigger false positive KB matches on unrelated questions
+  // Generic college-name words (including common typos)
   'kongu',
   'engineering',
   'college',
+  'collage',
   'kec',
 ]);
+
+const TYPO_MAP: Record<string, string> = {
+  princple: 'principal',
+  principel: 'principal',
+  principle: 'principal',
+  collage: 'college',
+  libary: 'library',
+  libray: 'library',
+  placment: 'placement',
+  placemnt: 'placement',
+  hostle: 'hostel',
+  departmnt: 'department',
+  admisson: 'admission',
+};
 
 export function detectQuestionLanguage(text: string): SupportedLanguage {
   if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
@@ -71,11 +86,16 @@ function isFollowUpTurn(question: string): boolean {
   );
 }
 
+function isDetailedRequest(question: string): boolean {
+  return /\b(detail|details|elaborate|full|everything|all|explain more)\b/i.test(question);
+}
+
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
+    .map((t) => TYPO_MAP[t] ?? t)
     .filter((token) => token.length >= 2 && !STOPWORDS.has(token));
 }
 
@@ -100,6 +120,7 @@ function scoreRecordMatch(
 
 /**
  * Tier 1: Search ONLY approved Firebase knowledge items & verified FAQs.
+ * Returns ONLY the single direct answer unless the user explicitly asks "in detail".
  */
 export function answerFromVerifiedKnowledge(
   question: string,
@@ -113,6 +134,7 @@ export function answerFromVerifiedKnowledge(
       ? 'ta'
       : preferredLanguage ?? 'en';
   const queryTokens = tokenize(trimmed);
+  const detailed = isDetailedRequest(trimmed);
 
   if (queryTokens.length === 0) {
     return {
@@ -148,20 +170,22 @@ export function answerFromVerifiedKnowledge(
 
   if (scoredKnowledge.length > 0) {
     const topItem = scoredKnowledge[0].item;
-    const related = scoredKnowledge
-      .slice(0, 2)
-      .filter((entry, idx) => idx === 0 || entry.score >= scoredKnowledge[0].score * 0.75)
-      .map((entry) => entry.item);
+    const selected = detailed
+      ? scoredKnowledge
+          .slice(0, 3)
+          .filter((entry, idx) => idx === 0 || entry.score >= scoredKnowledge[0].score * 0.65)
+          .map((entry) => entry.item)
+      : [topItem];
 
     return {
       id: `conv-${Date.now()}`,
       question: trimmed,
-      answer: related.map((m) => m.content).join('\n\n'),
+      answer: selected.map((m) => m.content).join('\n\n'),
       language: topItem.language,
       grounded: true,
       fallbackUsed: false,
       sourceTier: 'FIREBASE_VERIFIED',
-      sources: related.map((m) => ({
+      sources: selected.map((m) => ({
         id: m.id,
         title: m.title,
         sourceUrl: m.sourceUrl,
@@ -236,8 +260,8 @@ export async function askSmartGuide(
     ? null
     : answerFromVerifiedKnowledge(trimmed, knowledgeItems, faqs, targetLang);
 
-  // If verified match exists in requested language, return immediately (<5ms)
-  if (localMatch && localMatch.grounded && localMatch.language === targetLang) {
+  // If verified match exists in requested language and user didn't ask for AI elaboration, return immediately
+  if (localMatch && localMatch.grounded && localMatch.language === targetLang && !isDetailedRequest(trimmed)) {
     return localMatch;
   }
 
@@ -249,9 +273,8 @@ export async function askSmartGuide(
       answer: turn.answer,
     }));
 
-  // If we found an English verified KEC match but user wants Tamil, pass it as context turn
   const turnsWithContext =
-    localMatch && localMatch.grounded && targetLang === 'ta'
+    localMatch && localMatch.grounded
       ? [
           ...recentTurns,
           {
@@ -302,7 +325,6 @@ export async function askSmartGuide(
         };
       }
 
-      // If /api/ask returned an informative message instead of success, keep verified localMatch if available
       if (localMatch?.grounded) {
         return localMatch;
       }

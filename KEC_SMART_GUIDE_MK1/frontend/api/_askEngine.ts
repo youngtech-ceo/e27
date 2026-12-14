@@ -295,8 +295,8 @@ function buildSystemInstruction(
   includeKecFacts: boolean
 ): string {
   const lengthHint = detailed
-    ? 'Provide a comprehensive, well-structured, deep explanation covering definition, how it works, key properties, and real-world applications in clear paragraphs without markdown asterisks or hashtags.'
-    : 'Provide a thorough, informative, ChatGPT/Gemini-style explanation (around 5-8 clear sentences covering key facts, context, and examples) in plain readable text without markdown asterisks or hashtags.';
+    ? 'Provide a comprehensive, well-structured, deep explanation covering definition, how it works, key properties, and real-world details in clear paragraphs without markdown asterisks or hashtags.'
+    : 'Answer ONLY what was specifically asked—directly, accurately, and concisely in 1-3 clear sentences without adding unrequested facts (e.g., if asked only for the Principal, give only the Principal, not the Correspondent or HoDs). Use plain readable text without markdown asterisks or hashtags.';
 
   const langInstruction =
     language === 'ta'
