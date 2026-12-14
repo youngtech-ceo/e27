@@ -40,6 +40,8 @@ const STOPWORDS = new Set([
   'please',
   'into',
   'their',
+  'our',
+  'my',
   'explain',
   'detail',
   'details',
@@ -77,18 +79,20 @@ function tokenize(text: string): string[] {
     .filter((token) => token.length >= 2 && !STOPWORDS.has(token));
 }
 
-function scoreTokenOverlap(
+function scoreRecordMatch(
   queryTokens: string[],
-  documentTokens: Set<string>,
+  titleTokens: Set<string>,
+  bodyTokens: Set<string>,
   keywords: string[]
 ): number {
   const keywordSet = new Set(keywords.map((k) => k.toLowerCase()));
   let score = 0;
   for (const token of queryTokens) {
+    if (titleTokens.has(token)) score += 5;
     if (keywordSet.has(token)) {
-      score += 3;
-    } else if (documentTokens.has(token)) {
-      score += 1.5;
+      score += 3.5;
+    } else if (bodyTokens.has(token)) {
+      score += 1;
     }
   }
   return score;
@@ -131,29 +135,33 @@ export function answerFromVerifiedKnowledge(
 
   const scoredKnowledge = approvedItems
     .map((item) => {
-      const docTokens = new Set(
-        tokenize(
-          `${item.title} ${item.content} ${item.category} ${item.department} ${item.keywords.join(' ')}`
-        )
+      const titleTokens = new Set(tokenize(item.title));
+      const bodyTokens = new Set(
+        tokenize(`${item.content} ${item.category} ${item.department} ${item.location}`)
       );
-      let score = scoreTokenOverlap(queryTokens, docTokens, item.keywords);
+      let score = scoreRecordMatch(queryTokens, titleTokens, bodyTokens, item.keywords);
       if (score > 0 && item.language === detectedLang) score += 0.5;
       return { item, score };
     })
-    .filter((entry) => entry.score >= 3)
+    .filter((entry) => entry.score >= 3.5)
     .sort((a, b) => b.score - a.score);
 
   if (scoredKnowledge.length > 0) {
-    const topMatches = scoredKnowledge.slice(0, 2).map((entry) => entry.item);
+    const topItem = scoredKnowledge[0].item;
+    const related = scoredKnowledge
+      .slice(0, 2)
+      .filter((entry, idx) => idx === 0 || entry.score >= scoredKnowledge[0].score * 0.75)
+      .map((entry) => entry.item);
+
     return {
       id: `conv-${Date.now()}`,
       question: trimmed,
-      answer: topMatches.map((m) => m.content).join('\n\n'),
-      language: detectedLang,
+      answer: related.map((m) => m.content).join('\n\n'),
+      language: topItem.language,
       grounded: true,
       fallbackUsed: false,
       sourceTier: 'FIREBASE_VERIFIED',
-      sources: topMatches.map((m) => ({
+      sources: related.map((m) => ({
         id: m.id,
         title: m.title,
         sourceUrl: m.sourceUrl,
@@ -165,14 +173,13 @@ export function answerFromVerifiedKnowledge(
   const scoredFaq = faqs
     .filter((f) => f.verified)
     .map((faq) => {
-      const docTokens = new Set(
-        tokenize(`${faq.question} ${faq.answer} ${faq.keywords.join(' ')}`)
-      );
-      let score = scoreTokenOverlap(queryTokens, docTokens, faq.keywords);
+      const titleTokens = new Set(tokenize(faq.question));
+      const bodyTokens = new Set(tokenize(faq.answer));
+      let score = scoreRecordMatch(queryTokens, titleTokens, bodyTokens, faq.keywords);
       if (score > 0 && faq.language === detectedLang) score += 0.5;
       return { faq, score };
     })
-    .filter((entry) => entry.score >= 3)
+    .filter((entry) => entry.score >= 3.5)
     .sort((a, b) => b.score - a.score);
 
   if (scoredFaq.length > 0) {
@@ -208,8 +215,8 @@ export function answerFromVerifiedKnowledge(
 
 /**
  * Two-Tier Ask Flow with Conversation History:
- * 1. Search Firebase approved records (+ local FAQ) unless it's a conversational follow-up.
- * 2. If not found in Firebase or follow-up, call `/api/ask` with recent turns.
+ * 1. Search Firebase / verified kongu.ac.in knowledge first.
+ * 2. If not found (or if user asked a follow-up / Tamil translation), call `/api/ask`.
  */
 export async function askSmartGuide(
   question: string,
@@ -229,7 +236,8 @@ export async function askSmartGuide(
     ? null
     : answerFromVerifiedKnowledge(trimmed, knowledgeItems, faqs, targetLang);
 
-  if (localMatch && localMatch.grounded) {
+  // If verified match exists in requested language, return immediately (<5ms)
+  if (localMatch && localMatch.grounded && localMatch.language === targetLang) {
     return localMatch;
   }
 
@@ -241,6 +249,18 @@ export async function askSmartGuide(
       answer: turn.answer,
     }));
 
+  // If we found an English verified KEC match but user wants Tamil, pass it as context turn
+  const turnsWithContext =
+    localMatch && localMatch.grounded && targetLang === 'ta'
+      ? [
+          ...recentTurns,
+          {
+            question: `Verified KEC fact: ${localMatch.sources.map((s) => s.title).join(', ')}`,
+            answer: localMatch.answer,
+          },
+        ]
+      : recentTurns;
+
   try {
     const endpoint = import.meta.env.VITE_ASK_API_URL || '/api/ask';
     const resp = await fetch(endpoint, {
@@ -249,7 +269,7 @@ export async function askSmartGuide(
       body: JSON.stringify({
         question: trimmed,
         language: targetLang,
-        history: recentTurns,
+        history: turnsWithContext,
       }),
     });
 
@@ -270,20 +290,34 @@ export async function askSmartGuide(
           language: data.responseLanguage ?? targetLang,
           grounded: true,
           fallbackUsed: true,
-          sourceTier: 'GOOGLE_AI',
-          sources: (data.sources ?? []).map((s, idx) => ({
-            id: `web-${idx}`,
-            title: s.title,
-            sourceUrl: s.url,
-          })),
+          sourceTier: localMatch?.grounded ? 'FIREBASE_VERIFIED' : 'GOOGLE_AI',
+          sources: localMatch?.grounded
+            ? localMatch.sources
+            : (data.sources ?? []).map((s, idx) => ({
+                id: `web-${idx}`,
+                title: s.title,
+                sourceUrl: s.url,
+              })),
           timestamp: new Date().toISOString(),
         };
       }
 
-      if (data.configured === false && data.answer && localMatch) {
+      // If /api/ask returned an informative message instead of success, keep verified localMatch if available
+      if (localMatch?.grounded) {
+        return localMatch;
+      }
+
+      if (data.answer) {
         return {
-          ...localMatch,
-          answer: `${localMatch.answer}\n\n[Google/AI Fallback Status: ${data.answer}]`,
+          id: `conv-${Date.now()}`,
+          question: trimmed,
+          answer: data.answer,
+          language: targetLang,
+          grounded: false,
+          fallbackUsed: true,
+          sourceTier: 'GOOGLE_AI',
+          sources: [],
+          timestamp: new Date().toISOString(),
         };
       }
     }

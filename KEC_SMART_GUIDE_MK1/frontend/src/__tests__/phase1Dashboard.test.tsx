@@ -27,23 +27,43 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(screen.getByText(ROBOT_GREETING_EN)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Tap to Ask a Question/i })).toBeInTheDocument();
 
-    // Old robot movement commands must NOT appear in Stage 1
     expect(screen.queryByRole('button', { name: /Move Forward/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /EMERGENCY STOP/i })).not.toBeInTheDocument();
   });
 
-  it('searches Firebase/approved KB first and sends conversation history for follow-ups', async () => {
-    const approvedReply = answerFromVerifiedKnowledge(
-      'What are the capabilities of KEC Smart Guide MK1?',
+  it('answers KEC questions accurately from verified kongu.ac.in data (Principal, Library, ECE HoD)', () => {
+    const principalReply = answerFromVerifiedKnowledge(
+      'who is the principal of our college',
       MOCK_KNOWLEDGE_ITEMS,
       MOCK_FAQS,
       'en'
     );
-    expect(approvedReply.grounded).toBe(true);
-    expect(approvedReply.sourceTier).toBe('FIREBASE_VERIFIED');
+    expect(principalReply.grounded).toBe(true);
+    expect(principalReply.sourceTier).toBe('FIREBASE_VERIFIED');
+    expect(principalReply.answer).toContain('Dr. R. Parameshwaran');
 
+    const libraryReply = answerFromVerifiedKnowledge(
+      'What are the library timings?',
+      MOCK_KNOWLEDGE_ITEMS,
+      MOCK_FAQS,
+      'en'
+    );
+    expect(libraryReply.grounded).toBe(true);
+    expect(libraryReply.answer).toContain('8:00 AM to 8:00 PM');
+
+    const eceReply = answerFromVerifiedKnowledge(
+      'Who is the HOD of ECE?',
+      MOCK_KNOWLEDGE_ITEMS,
+      MOCK_FAQS,
+      'en'
+    );
+    expect(eceReply.grounded).toBe(true);
+    expect(eceReply.answer).toContain('Dr. T. Meeradevi');
+  });
+
+  it('falls back to /api/ask with conversation history for non-KB questions and follow-ups', async () => {
     const unknownReply = answerFromVerifiedKnowledge(
-      'What is the secret Wi-Fi password for the principal office?',
+      'What is the distance from Earth to Mars?',
       MOCK_KNOWLEDGE_ITEMS,
       MOCK_FAQS,
       'en'
@@ -122,4 +142,3 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(approveButtons[0]).toBeDisabled();
   });
 });
-

@@ -10,6 +10,7 @@ import {
 import { KnowledgeStatusBadge, MockBadge } from '../components/StatusBadge';
 import { useAppState } from '../hooks/useAppState';
 import { canUserApprove, canUserEdit } from '../services/dataStore';
+import { KEC_VERIFIED_KNOWLEDGE } from '../services/kecVerifiedKnowledge';
 import { KNOWLEDGE_CATEGORIES } from '../utils/constants';
 import {
   KnowledgeItem,
@@ -21,10 +22,42 @@ import {
 export const DatabaseManagerView: React.FC<{
   onEditItem: (item: KnowledgeItem) => void;
 }> = ({ onEditItem }) => {
-  const { state, transitionKnowledgeStatus, deleteKnowledgeItem } = useAppState();
+  const {
+    state,
+    firebaseLive,
+    firebaseAuthenticated,
+    saveKnowledgeItem,
+    transitionKnowledgeStatus,
+    deleteKnowledgeItem,
+  } = useAppState();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<KnowledgeStatus | 'ALL'>('ALL');
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+
+  const handleImportKecVerified = async () => {
+    setImporting(true);
+    let added = 0;
+    for (const item of KEC_VERIFIED_KNOWLEDGE) {
+      const res = await saveKnowledgeItem({
+        title: item.title,
+        content: item.content,
+        category: item.category,
+        department: item.department,
+        keywords: item.keywords,
+        location: item.location,
+        contactDetails: item.contactDetails,
+        sourceType: item.sourceType,
+        sourceUrl: item.sourceUrl,
+        sourceTitle: item.sourceTitle,
+        language: item.language,
+        status: 'APPROVED',
+      });
+      if (res.ok) added += 1;
+    }
+    setImporting(false);
+    setActionMsg(`Imported ${added} verified kongu.ac.in records into database.`);
+  };
 
   const filtered = state.knowledgeItems.filter((item) => {
     if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
@@ -77,6 +110,16 @@ export const DatabaseManagerView: React.FC<{
           <option value="REJECTED">REJECTED</option>
           <option value="ARCHIVED">ARCHIVED</option>
         </select>
+        {canApprove && (!firebaseLive || firebaseAuthenticated) && (
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => void handleImportKecVerified()}
+            className="rd-btn-secondary shrink-0 text-xs"
+          >
+            {importing ? 'Syncing...' : 'Sync kongu.ac.in Data'}
+          </button>
+        )}
       </div>
 
       {actionMsg && (

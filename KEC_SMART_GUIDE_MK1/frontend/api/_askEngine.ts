@@ -273,10 +273,26 @@ async function searchWikipediaAndDuckDuckGo(
   return filtered;
 }
 
+const KEC_VERIFIED_FACT_SHEET = `
+Verified Kongu Engineering College (https://kongu.ac.in/) Facts:
+- Institution: Kongu Engineering College (KEC), Perundurai, Erode - 638 060, Tamil Nadu, India. Autonomous, Anna University affiliated, NAAC A++ accredited. Established 1984 under KVITT Trust.
+- Principal: Dr. R. Parameshwaran (ME, PhD). Correspondent: Thiru. E.R.K. Krishnan (M.Com.).
+- Office Timings & Contacts: Mon-Sat 9:00 AM - 5:00 PM | Phone: 04294-226555, 226666, 226500 | Email: principal@kongu.ac.in.
+- Central Library: Working days 8:00 AM - 8:00 PM; Holidays 9:00 AM - 5:00 PM (101,000+ books, KOHA WebOPAC, RFID).
+- Department HoDs: ECE - Dr. T. Meeradevi; CSE - Dr. S. Malliga; IT - Dr. S. Varadhaganapathy; EEE - Dr. M. Karthik; Mechanical - Dr. P. Selvakumar; Civil - Dr. S. Balaji.
+- UG Programmes: Civil, Mechanical, ECE, CSE, EEE, EIE, Mechatronics, Automobile, CSD, VLSI Design & Tech, Chemical, IT, Food Tech, AI & ML, AI & DS, B.Arch.
+- PG Programmes: M.E. (CSE, VLSI, Structural, Robotics & AI, Power & Energy, Material Science), M.Tech. (Food Tech, Cyber Security), MBA, MCA, Ph.D.
+- Placement Cell: Dean Mr. C. Chandramohan (96778 51471), Placement Officer Mr. P. Dhakshinamoorthy (9790004095), Phone 04294-226644 / 226564, Email placement@kongu.ac.in.
+- Hostels: 7 Boys hostels (incl. Dheeran, Valluvar, Ilango, Bharathi) & Girls hostels (Kaveri, Amaravathi, Bhavani); Associate Warden Dr. K. Kannan (04294-226602), Deputy Warden Dr. K. Manjula Rani.
+- Admissions & Scholarships: UG via TNEA + Management quota; PG via GATE/TANCET/MAT; Top 5% academic fee waiver, First-Gen Graduate, Sports & Govt scholarships.
+- Campus Facilities: Bus fleet (Erode ~20 buses, Gobi, Sathyamangalam), 24/7 medical dispensary & ambulance, indoor stadium & gym, TBI@KEC (DST startup incubator), 27+ clubs, NSS & NCC.
+`.trim();
+
 function buildSystemInstruction(
   language: 'en' | 'ta',
   detailed: boolean,
-  snippets: SearchSnippet[]
+  snippets: SearchSnippet[],
+  includeKecFacts: boolean
 ): string {
   const lengthHint = detailed
     ? 'Provide a comprehensive, well-structured, deep explanation covering definition, how it works, key properties, and real-world applications in clear paragraphs without markdown asterisks or hashtags.'
@@ -286,6 +302,8 @@ function buildSystemInstruction(
     language === 'ta'
       ? `Respond strictly in natural, fluent Tamil (தமிழ்). ${lengthHint}`
       : `Respond in clear, natural English. ${lengthHint}`;
+
+  const kecBlock = includeKecFacts ? `\n\n${KEC_VERIFIED_FACT_SHEET}` : '';
 
   const contextBlock =
     snippets.length > 0
@@ -299,8 +317,9 @@ function buildSystemInstruction(
     'Whenever the visitor says "our college", "my college", "this college", or "KEC", they mean Kongu Engineering College, Perundurai. ' +
     `${getLiveDateTimeContext()} ` +
     'Follow the conversation history carefully: if the visitor asks a follow-up like "explain this in detail", elaborate directly on the topic from the previous turn. ' +
-    'Never invent unverified college phone numbers, fees, or rules; for general science/technology/world questions, answer accurately. ' +
+    'Use the Verified KEC Facts below whenever answering questions about Kongu Engineering College. Never invent unverified college phone numbers, fees, or staff names; for general science/technology/world questions, answer accurately. ' +
     langInstruction +
+    kecBlock +
     contextBlock
   );
 }
@@ -521,7 +540,10 @@ export async function runAskFallback(
     snippets = [];
   }
 
-  const systemInstruction = buildSystemInstruction(language, detailed, snippets);
+  const includeKecFacts =
+    isCollegeSpecificQuestion(question) ||
+    history.some((h) => isCollegeSpecificQuestion(h.question));
+  const systemInstruction = buildSystemInstruction(language, detailed, snippets, includeKecFacts);
   const errors: string[] = [];
 
   // Step 2: Primary Gemini call (fast multi-turn with context; only enable google_search if explicitly forced)
