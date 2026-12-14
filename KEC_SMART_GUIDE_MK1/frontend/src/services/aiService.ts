@@ -10,6 +10,26 @@ import {
 } from '../utils/types';
 
 const STOPWORDS = new Set([
+  'to',
+  'of',
+  'in',
+  'on',
+  'at',
+  'by',
+  'as',
+  'be',
+  'do',
+  'go',
+  'if',
+  'it',
+  'me',
+  'no',
+  'so',
+  'up',
+  'us',
+  'we',
+  'am',
+  'an',
   'the',
   'is',
   'are',
@@ -165,7 +185,7 @@ export function answerFromVerifiedKnowledge(
       if (score > 0 && item.language === detectedLang) score += 0.5;
       return { item, score };
     })
-    .filter((entry) => entry.score >= 3.5)
+    .filter((entry) => entry.score >= 5)
     .sort((a, b) => b.score - a.score);
 
   if (scoredKnowledge.length > 0) {
@@ -203,7 +223,7 @@ export function answerFromVerifiedKnowledge(
       if (score > 0 && faq.language === detectedLang) score += 0.5;
       return { faq, score };
     })
-    .filter((entry) => entry.score >= 3.5)
+    .filter((entry) => entry.score >= 5)
     .sort((a, b) => b.score - a.score);
 
   if (scoredFaq.length > 0) {
@@ -238,9 +258,10 @@ export function answerFromVerifiedKnowledge(
 }
 
 /**
- * Two-Tier Ask Flow with Conversation History:
- * 1. Search Firebase / verified kongu.ac.in knowledge first.
- * 2. If not found (or if user asked a follow-up / Tamil translation), call `/api/ask`.
+ * Google-First Ask Flow (College Website + Google/AI First, Database as Last Option):
+ * 1. Find any relevant APPROVED Firebase/kongu.ac.in facts to include as helpful context.
+ * 2. Call `/api/ask` FIRST (Official kongu.ac.in facts + Live Google/Web Search + Gemini AI).
+ * 3. Only if `/api/ask` is offline/unavailable, fall back to local Firebase DB as last option.
  */
 export async function askSmartGuide(
   question: string,
@@ -255,15 +276,9 @@ export async function askSmartGuide(
     explicitLang === 'ta' ? 'ta' : preferredLanguage ?? 'en';
 
   const followUp = history.length > 0 && isFollowUpTurn(trimmed);
-
   const localMatch = followUp
     ? null
     : answerFromVerifiedKnowledge(trimmed, knowledgeItems, faqs, targetLang);
-
-  // If verified match exists in requested language and user didn't ask for AI elaboration, return immediately
-  if (localMatch && localMatch.grounded && localMatch.language === targetLang && !isDetailedRequest(trimmed)) {
-    return localMatch;
-  }
 
   const recentTurns = history
     .slice(0, 6)
@@ -273,16 +288,10 @@ export async function askSmartGuide(
       answer: turn.answer,
     }));
 
-  const turnsWithContext =
+  const firebaseContext =
     localMatch && localMatch.grounded
-      ? [
-          ...recentTurns,
-          {
-            question: `Verified KEC fact: ${localMatch.sources.map((s) => s.title).join(', ')}`,
-            answer: localMatch.answer,
-          },
-        ]
-      : recentTurns;
+      ? [{ title: localMatch.sources.map((s) => s.title).join(', '), content: localMatch.answer }]
+      : [];
 
   try {
     const endpoint = import.meta.env.VITE_ASK_API_URL || '/api/ask';
@@ -292,7 +301,8 @@ export async function askSmartGuide(
       body: JSON.stringify({
         question: trimmed,
         language: targetLang,
-        history: turnsWithContext,
+        history: recentTurns,
+        firebaseContext,
       }),
     });
 
@@ -312,15 +322,18 @@ export async function askSmartGuide(
           answer: data.answer,
           language: data.responseLanguage ?? targetLang,
           grounded: true,
-          fallbackUsed: true,
-          sourceTier: localMatch?.grounded ? 'FIREBASE_VERIFIED' : 'GOOGLE_AI',
-          sources: localMatch?.grounded
-            ? localMatch.sources
-            : (data.sources ?? []).map((s, idx) => ({
-                id: `web-${idx}`,
-                title: s.title,
-                sourceUrl: s.url,
-              })),
+          fallbackUsed: false,
+          sourceTier: 'GOOGLE_AI',
+          sources:
+            (data.sources ?? []).length > 0
+              ? (data.sources ?? []).map((s, idx) => ({
+                  id: `web-${idx}`,
+                  title: s.title,
+                  sourceUrl: s.url,
+                }))
+              : localMatch?.grounded
+              ? localMatch.sources
+              : [],
           timestamp: new Date().toISOString(),
         };
       }
@@ -344,7 +357,7 @@ export async function askSmartGuide(
       }
     }
   } catch {
-    // Graceful fallback if offline
+    // Offline fallback to local database as last option
   }
 
   return (

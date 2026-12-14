@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { loadEnv, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
-import { runAskFallback, type ConversationTurn } from './api/_askEngine';
+import { runAskFallback, type ConversationTurn, type FirebaseContextItem } from './api/_askEngine';
 import { runNeuralTts } from './api/_ttsEngine';
 
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -55,7 +55,10 @@ function localApiPlugin(): Plugin {
               String(parsed.question ?? ''),
               parsed.language ? String(parsed.language) : undefined,
               mergedEnv,
-              Array.isArray(parsed.history) ? (parsed.history as ConversationTurn[]) : []
+              Array.isArray(parsed.history) ? (parsed.history as ConversationTurn[]) : [],
+              Array.isArray(parsed.firebaseContext)
+                ? (parsed.firebaseContext as FirebaseContextItem[])
+                : []
             );
             res.statusCode = result.statusCode;
             res.setHeader('Content-Type', 'application/json');

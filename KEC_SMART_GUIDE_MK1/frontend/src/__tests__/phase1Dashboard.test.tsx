@@ -119,6 +119,32 @@ describe('Model 1 — KEC Smart Guide MK1 Frontend', () => {
     expect(followUpReply.language).toBe('ta');
     expect(followUpReply.sourceTier).toBe('GOOGLE_AI');
     fetchSpy.mockRestore();
+
+    // Verify Google/AI (/api/ask) is called FIRST even for college questions, and local DB is last-option fallback
+    const routeFetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          configured: true,
+          responseLanguage: 'en',
+          sourceType: 'GOOGLE_AI_FALLBACK',
+          answer: 'Head along Perundurai Railway Station Road (~3 km from Perundurai Bus Stand).',
+          sources: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const routeReply = await askSmartGuide(
+      'way to collage from perundurai',
+      MOCK_KNOWLEDGE_ITEMS,
+      MOCK_FAQS,
+      'en',
+      []
+    );
+    expect(routeFetchSpy).toHaveBeenCalledTimes(1);
+    expect(routeReply.sourceTier).toBe('GOOGLE_AI');
+    expect(routeReply.answer).toContain('Perundurai Railway Station Road');
+    routeFetchSpy.mockRestore();
   });
 
   it('renders the streamlined user-friendly admin panel and enforces RBAC approvals', () => {

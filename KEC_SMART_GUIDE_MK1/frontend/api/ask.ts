@@ -1,4 +1,4 @@
-import { ConversationTurn, runAskFallback } from './_askEngine';
+import { ConversationTurn, FirebaseContextItem, runAskFallback } from './_askEngine';
 
 interface ReqLike {
   method?: string;
@@ -23,13 +23,15 @@ export default async function handler(req: ReqLike, res: ResLike): Promise<void>
     question?: string;
     language?: string;
     history?: ConversationTurn[];
+    firebaseContext?: FirebaseContextItem[];
   };
 
   const result = await runAskFallback(
     body?.question ?? '',
     body?.language,
     process.env,
-    body?.history ?? []
+    body?.history ?? [],
+    body?.firebaseContext ?? []
   );
   res.status(result.statusCode).json(result.payload);
 }

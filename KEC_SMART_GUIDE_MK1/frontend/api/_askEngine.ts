@@ -9,6 +9,11 @@ export interface ConversationTurn {
   answer: string;
 }
 
+export interface FirebaseContextItem {
+  title: string;
+  content: string;
+}
+
 export interface AskEngineEnv {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
@@ -276,6 +281,7 @@ async function searchWikipediaAndDuckDuckGo(
 const KEC_VERIFIED_FACT_SHEET = `
 Verified Kongu Engineering College (https://kongu.ac.in/) Facts:
 - Institution: Kongu Engineering College (KEC), Perundurai, Erode - 638 060, Tamil Nadu, India. Autonomous, Anna University affiliated, NAAC A++ accredited. Established 1984 under KVITT Trust.
+- Route from Perundurai: Head along Perundurai Railway Station Road (Thoppupalayam route); campus is ~3 km from Perundurai Bus Stand (~10-12 minutes by bus, car, or auto).
 - Principal: Dr. R. Parameshwaran (ME, PhD). Correspondent: Thiru. E.R.K. Krishnan (M.Com.).
 - Office Timings & Contacts: Mon-Sat 9:00 AM - 5:00 PM | Phone: 04294-226555, 226666, 226500 | Email: principal@kongu.ac.in.
 - Central Library: Working days 8:00 AM - 8:00 PM; Holidays 9:00 AM - 5:00 PM (101,000+ books, KOHA WebOPAC, RFID).
@@ -292,7 +298,8 @@ function buildSystemInstruction(
   language: 'en' | 'ta',
   detailed: boolean,
   snippets: SearchSnippet[],
-  includeKecFacts: boolean
+  includeKecFacts: boolean,
+  firebaseContext: FirebaseContextItem[] = []
 ): string {
   const lengthHint = detailed
     ? 'Provide a comprehensive, well-structured, deep explanation covering definition, how it works, key properties, and real-world details in clear paragraphs without markdown asterisks or hashtags.'
@@ -304,6 +311,13 @@ function buildSystemInstruction(
       : `Respond in clear, natural English. ${lengthHint}`;
 
   const kecBlock = includeKecFacts ? `\n\n${KEC_VERIFIED_FACT_SHEET}` : '';
+
+  const fbBlock =
+    firebaseContext.length > 0
+      ? `\n\nOptional Firebase Admin Notes (use ONLY if directly relevant to the user's question):\n${firebaseContext
+          .map((f) => `- ${f.title}: ${f.content}`)
+          .join('\n')}`
+      : '';
 
   const contextBlock =
     snippets.length > 0
@@ -317,9 +331,10 @@ function buildSystemInstruction(
     'Whenever the visitor says "our college", "my college", "this college", or "KEC", they mean Kongu Engineering College, Perundurai. ' +
     `${getLiveDateTimeContext()} ` +
     'Follow the conversation history carefully: if the visitor asks a follow-up like "explain this in detail", elaborate directly on the topic from the previous turn. ' +
-    'Use the Verified KEC Facts below whenever answering questions about Kongu Engineering College. Never invent unverified college phone numbers, fees, or staff names; for general science/technology/world questions, answer accurately. ' +
+    'Use Verified KEC Facts and Live Web Context to answer ONLY the exact question asked; never dump unrelated database paragraphs. ' +
     langInstruction +
     kecBlock +
+    fbBlock +
     contextBlock
   );
 }
@@ -477,7 +492,8 @@ export async function runAskFallback(
   questionRaw: string,
   languageRaw: string | undefined,
   env: AskEngineEnv,
-  historyRaw: ConversationTurn[] = []
+  historyRaw: ConversationTurn[] = [],
+  firebaseContextRaw: FirebaseContextItem[] = []
 ): Promise<AskEngineResponse> {
   const question = questionRaw.trim();
   const language = detectRequestedLanguage(question, languageRaw);
@@ -543,7 +559,16 @@ export async function runAskFallback(
   const includeKecFacts =
     isCollegeSpecificQuestion(question) ||
     history.some((h) => isCollegeSpecificQuestion(h.question));
-  const systemInstruction = buildSystemInstruction(language, detailed, snippets, includeKecFacts);
+  const firebaseContext = Array.isArray(firebaseContextRaw)
+    ? firebaseContextRaw.slice(0, 3)
+    : [];
+  const systemInstruction = buildSystemInstruction(
+    language,
+    detailed,
+    snippets,
+    includeKecFacts,
+    firebaseContext
+  );
   const errors: string[] = [];
 
   // Step 2: Primary Gemini call (fast multi-turn with context; only enable google_search if explicitly forced)
